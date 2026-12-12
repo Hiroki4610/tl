@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TL</title>
+<link rel="apple-touch-icon" href="https://lh3.googleusercontent.com/d/1bVoskkknyditIAh87F5S03qvawyqbb-_">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TL">
+<meta name="theme-color" content="#0f766e">
+<style>body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;margin:0;padding:24px;line-height:1.6;color:#17202a;background:#f6f7f8}input,button{font:inherit;font-size:16px;padding:10px 12px;border-radius:8px;border:1px solid #c5ced6}button{background:#0f766e;color:#fff;border-color:#0f766e}p.s{color:#5d6b78;font-size:13px}</style>
+</head>
+<body>
+<div id="boot"><p>TL を開いています…</p></div>
+<script>
+/* TL の入れ物。画面の本体は中継から受け取って端末の中に保存し、電波が無いときは保存してある版で開く。 */
+(function () {
+  var RELAY = 'https://script.google.com/macros/s/AKfycbwK6LR-feAwelWQuKMwl8_gIqH_e4MvoXai4FUChaHfYWcA26qtEBZI3omu1pbHD9cAIg/exec';
+  var HEAD = '<link rel="apple-touch-icon" href="https://lh3.googleusercontent.com/d/1bVoskkknyditIAh87F5S03qvawyqbb-_"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="TL"><meta name="theme-color" content="#0f766e">';
+  var boot = document.getElementById('boot');
+  function say(html) { boot.innerHTML = html; }
+  function get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) { /* 無くても開ける */ } }
+  // 合言葉は、URLの「#k=…」から受け取って端末に覚える（ホーム画面のアイコンにも付いたままにする）
+  var m = /[#&]k=([^&]+)/.exec(location.hash || '');
+  if (m) set('tl_token', decodeURIComponent(m[1]));
+  var token = get('tl_token');
+  function decode(b64) {
+    var bin = atob(b64), n = bin.length, u = new Uint8Array(n);
+    for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(u);
+  }
+  function call(body, ms) {
+    var ctl = ('AbortController' in window) ? new AbortController() : null;
+    var t = ctl ? setTimeout(function () { ctl.abort(); }, ms || 15000) : 0;
+    body.token = token;
+    return fetch(RELAY, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow', signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { return r.json(); }).then(function (j) { clearTimeout(t); return j; }, function (e) { clearTimeout(t); throw e; });
+  }
+  /** 画面の本体を、このページに書き出す。あわせて、新しい版が出ていないかを裏で確かめる仕組みを足す */
+  function show(html) {
+    var pre = '<script>window.TL_TOKEN=' + JSON.stringify(token) + ';window.TL_SHELL=true;<\/script>';
+    var upd = '<script>(' + updater.toString() + ')(' + JSON.stringify(RELAY) + ');<\/script>';
+    var i = html.indexOf('<head>');
+    var out = i === -1 ? pre + html + upd : html.slice(0, i + 6) + HEAD + pre + html.slice(i + 6) + upd;
+    document.open(); document.write(out); document.close();
+  }
+  /** 開いたあとに裏で動く。新しい版があれば保存しておき、次に開いたときから使う */
+  function updater(relay) {
+    setTimeout(function () {
+      var have = ''; try { have = localStorage.getItem('tl_ui_ver') || ''; } catch (e) { return; }
+      fetch(relay, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: window.TL_TOKEN, op: 'getui', have: have }), redirect: 'follow' })
+        .then(function (r) { return r.json(); }).then(function (j) {
+          if (!j || !j.ok || j.same || !j.b64) return;
+          var bin = atob(j.b64), n = bin.length, u = new Uint8Array(n);
+          for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i);
+          var html = new TextDecoder('utf-8').decode(u);
+          try { localStorage.setItem('tl_ui', html); localStorage.setItem('tl_ui_ver', String(j.ver)); } catch (e) { return; }
+          var d = document.createElement('div');
+          d.textContent = '新しい版を受け取りました。押すと切り替わります。';
+          d.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:9999;padding:10px 12px;border-radius:10px;background:#0f766e;color:#fff;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.3)';
+          d.addEventListener('click', function () { location.reload(); });
+          document.body.appendChild(d);
+        }).catch(function () { /* 電波が無いときは、今の版のまま */ });
+    }, 4000);
+  }
+  function first() {
+    say('<p>画面を受け取っています…</p>');
+    call({ op: 'getui', have: '' }, 30000).then(function (j) {
+      if (j && j.error === 'token') { ask('合言葉が違うようです。'); return; }
+      if (!j || !j.ok || !j.b64) { say('<p>画面を受け取れませんでした。少ししてから開き直してください。</p><p class="s">' + String((j && j.error) || '') + '</p>'); return; }
+      var html = decode(j.b64);
+      if (!set('tl_ui', html)) { say('<p>端末に保存できませんでした（空きが足りない可能性）。</p>'); return; }
+      set('tl_ui_ver', String(j.ver));
+      show(html);
+    }, function () { say('<p>つながりませんでした。電波のあるところで、もう一度開いてください。</p><p class="s">一度開ければ、次からは電波が無くても開けます。</p>'); });
+  }
+  function ask(msg) {
+    say('<p>' + (msg || '') + ' 合言葉を入れてください（最初の1回だけ）。</p><p><input id="tk" type="password" autocomplete="off" aria-label="合言葉"> <button id="go" type="button">開く</button></p>');
+    document.getElementById('go').addEventListener('click', function () {
+      var v = document.getElementById('tk').value.trim(); if (!v) return;
+      token = v; set('tl_token', v); first();
+    });
+  }
+  if (!token) { ask(''); return; }
+  var cached = get('tl_ui');
+  if (cached) show(cached); else first();
+})();
+</script>
+</body>
+</html>
