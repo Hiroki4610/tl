@@ -41,6 +41,8 @@
   }
   /** 画面の本体を、このページに書き出す。あわせて、新しい版が出ていないかを裏で確かめる仕組みを足す */
   function show(html) {
+    // ページの読み込みの途中で書き出すと、前の中身（「TL を開いています…」）が残る。読み込みが終わってから書き出す
+    if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { show(html); }); return; }
     var pre = '<script>window.TL_TOKEN=' + JSON.stringify(token) + ';window.TL_SHELL=true;<\/script>';
     var upd = '<script>(' + updater.toString() + ')(' + JSON.stringify(RELAY) + ');<\/script>';
     var i = html.indexOf('<head>');
